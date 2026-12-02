@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const supabase = require('../db');
+const { requireAdmin } = require('../middlewares/adminAuth');
 const { uploadToCloudinary } = require('../utils/cloudinaryUtils');
 
 // Get all poets, ordered by number of poems (most first), then by name
@@ -18,7 +19,7 @@ router.get('/', async (req, res) => {
 });
 
 // Create poet
-router.post('/', async (req, res) => {
+router.post('/', requireAdmin, async (req, res) => {
     let { name, category, avatar, lifetime, bio } = req.body;
     
     // Handle Cloudinary Upload if Base64
@@ -43,7 +44,7 @@ router.post('/', async (req, res) => {
 });
 
 // Update poet
-router.patch('/:id', async (req, res) => {
+router.patch('/:id', requireAdmin, async (req, res) => {
     let { name, category, avatar, lifetime, bio } = req.body;
     
     // Handle Cloudinary Upload if Base64
@@ -68,7 +69,7 @@ router.patch('/:id', async (req, res) => {
 });
 
 // Delete poet
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireAdmin, async (req, res) => {
     const { error } = await supabase
         .from('poets')
         .delete()

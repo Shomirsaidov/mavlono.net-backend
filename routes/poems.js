@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const supabase = require('../db');
+const { requireAdmin } = require('../middlewares/adminAuth');
 
 // Metadata for filters
 router.get('/filters/metadata', async (req, res) => {
@@ -319,7 +320,7 @@ router.post('/:id/comment', async (req, res) => {
 });
 
 // Update a poem
-router.patch('/:id', async (req, res) => {
+router.patch('/:id', requireAdmin, async (req, res) => {
     const { content, genre, tags, poet_id } = req.body;
     const { data: poem, error } = await supabase
         .from('poems')
@@ -333,7 +334,7 @@ router.patch('/:id', async (req, res) => {
 });
 
 // Delete a poem
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireAdmin, async (req, res) => {
     const { error } = await supabase
         .from('poems')
         .delete()

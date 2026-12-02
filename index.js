@@ -5,9 +5,9 @@ const path = require('path');
 const { v2: cloudinary } = require('cloudinary');
 
 cloudinary.config({
-    cloud_name: 'dlmnievol',
-    api_key: '365173165178178',
-    api_secret: 'RHw8S9slXFHNEzxvKKltYiCgfnE',
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET,
     secure: true,
 });
 
@@ -29,17 +29,7 @@ app.use('/api/poets', require('./routes/poets'));
 app.use('/api/users', require('./routes/users'));
 app.use('/api/ai', require('./routes/ai'));
 
-app.post('/api/admin/login', (req, res) => {
-    const { password } = req.body;
-    const adminPass = process.env.ADMIN_PASSWORD || '141206';
-    
-    if (password === adminPass) {
-        // Return a simple session token (in a real app, use JWT)
-        res.json({ token: 'mavlono_admin_session_valid_2026', success: true });
-    } else {
-        res.status(401).json({ error: 'Пароли нодуруст!' });
-    }
-});
+app.use('/api/admin', require('./routes/admin'));
 
 app.get('/api/health', (req, res) => {
     res.json({ status: 'Platform API running seamlessly.' });

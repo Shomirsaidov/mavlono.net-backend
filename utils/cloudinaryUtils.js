@@ -33,7 +33,15 @@ async function deleteFromCloudinary(public_id) {
     });
 }
 
+// Extracts the public_id from a Cloudinary delivery URL, or null for any other URL.
+function publicIdFromUrl(url) {
+    if (typeof url !== 'string') return null;
+    const m = url.match(/^https?:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/(?:[^/]+\/)*?(?:v\d+\/)?([^?]+?)(?:\.[a-zA-Z0-9]+)?(?:\?.*)?$/);
+    return m ? decodeURIComponent(m[1]) : null;
+}
+
 module.exports = {
     uploadToCloudinary,
-    deleteFromCloudinary
+    deleteFromCloudinary,
+    publicIdFromUrl
 };
