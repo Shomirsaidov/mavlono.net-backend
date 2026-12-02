@@ -144,18 +144,19 @@ router.get('/category', async (req, res) => {
     res.json(poems);
 });
 
-// Lightweight list of every poem (id + date) for the frontend's sitemap.xml
+// Lightweight list of every poem (id, date, opening text) for the frontend's sitemap.xml
 router.get('/sitemap/all', async (req, res) => {
     const rows = [];
     const pageSize = 1000;
     for (let from = 0; ; from += pageSize) {
         const { data, error } = await supabase
             .from('poems')
-            .select('id, created_at')
+            .select('id, content, created_at')
             .order('id', { ascending: true })
             .range(from, from + pageSize - 1);
         if (error) return res.status(500).json({ error: error.message });
-        rows.push(...data);
+        // content is trimmed to the opening: the frontend only needs it to build the poem's URL slug
+        rows.push(...data.map(p => ({ id: p.id, created_at: p.created_at, content: String(p.content || '').slice(0, 200) })));
         if (data.length < pageSize) break;
     }
     res.json(rows);
