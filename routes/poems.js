@@ -31,6 +31,55 @@ router.get('/filters/metadata', async (req, res) => {
     }
 });
 
+// Random selection of poems for the landing page. Ids are cached briefly so each request
+// only costs one small query; a fresh random sample is drawn on every call.
+let idCache = { at: 0, ids: [] };
+async function allPoemIds() {
+    if (Date.now() - idCache.at < 10 * 60 * 1000 && idCache.ids.length) return idCache.ids;
+    const ids = [];
+    const pageSize = 1000;
+    for (let from = 0; ; from += pageSize) {
+        const { data, error } = await supabase
+            .from('poems')
+            .select('id')
+            .not('poet_id', 'is', null)
+            .order('id', { ascending: true })
+            .range(from, from + pageSize - 1);
+        if (error) throw error;
+        ids.push(...data.map(r => r.id));
+        if (data.length < pageSize) break;
+    }
+    idCache = { at: Date.now(), ids };
+    return ids;
+}
+
+const shuffle = (arr) => {
+    for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+};
+
+router.get('/random', async (req, res) => {
+    try {
+        const limit = Math.min(12, Math.max(1, parseInt(req.query.limit, 10) || 8));
+        const ids = shuffle([...(await allPoemIds())]).slice(0, limit * 3); // oversample, then drop too-short ones
+        if (!ids.length) return res.json([]);
+        const { data, error } = await supabase
+            .from('poems')
+            .select('id, content, genre, poet:poets (id, name, avatar)')
+            .in('id', ids);
+        if (error) return res.status(500).json({ error: error.message });
+        const lines = (c) => String(c || '').replace(/<br\s*\/?>/gi, '\n').split('\n').filter(l => l.trim()).length;
+        const picked = shuffle(data.filter(p => p.poet && lines(p.content) >= 2)).slice(0, limit)
+            .map(p => ({ ...p, content: String(p.content).slice(0, 400) }));
+        res.json(picked);
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
 // Get recent poems
 router.get('/recent', async (req, res) => {
     console.log('FETCHING RECENT POEMS');
