@@ -13,16 +13,31 @@ function clientIp(req) {
     return req.headers['cf-connecting-ip'] || forwarded || req.socket.remoteAddress || '';
 }
 
-// Approximate (city-level) location from the IP address.
+// Approximate (city-level) location from the IP address. The second service is a
+// fallback: free lookups sometimes refuse requests from shared hosting addresses.
+const GEO_SERVICES = [
+    {
+        url: (ip) => `https://ipwho.is/${ip}`,
+        read: (g) => g.success && { country: g.country, region: g.region, city: g.city, isp: g.connection?.isp },
+    },
+    {
+        url: (ip) => `https://get.geojs.io/v1/ip/geo/${ip}.json`,
+        read: (g) => g.country && { country: g.country, region: g.region, city: g.city, isp: g.organization_name },
+    },
+];
+
 async function locate(ip) {
-    try {
-        const res = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}`, { signal: AbortSignal.timeout(3000) });
-        const g = await res.json();
-        if (!g.success) return {};
-        return { country: g.country, region: g.region, city: g.city, isp: g.connection?.isp };
-    } catch (e) {
-        return {};
+    for (const service of GEO_SERVICES) {
+        try {
+            const res = await fetch(service.url(encodeURIComponent(ip)), { signal: AbortSignal.timeout(3000) });
+            const found = service.read(await res.json());
+            if (found) return found;
+            console.error('Location lookup refused:', new URL(service.url('x')).host, res.status);
+        } catch (e) {
+            console.error('Location lookup failed:', new URL(service.url('x')).host, e.message);
+        }
     }
+    return {};
 }
 
 router.post('/', async (req, res) => {
