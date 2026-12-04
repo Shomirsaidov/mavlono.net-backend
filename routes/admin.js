@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const supabase = require('../db');
+const visitsDb = require('../visitsDb');
 const { issueAdminToken, requireAdmin, loginRateLimit } = require('../middlewares/adminAuth');
 const { uploadToCloudinary, deleteFromCloudinary, publicIdFromUrl } = require('../utils/cloudinaryUtils');
 
@@ -117,6 +118,21 @@ router.get('/stats', async (req, res) => {
             recentComments: recentComments.data || [],
         });
     } catch (e) { fail(res, e); }
+});
+
+// ---------- visits ----------
+
+router.get('/visits', async (req, res) => {
+    if (!visitsDb) return fail(res, new Error('SUPABASE_SERVICE_KEY is not configured'), 503);
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = 30;
+    const from = (page - 1) * limit;
+    let q = visitsDb.from('visits').select('*', { count: 'exact' });
+    const search = req.query.q ? filterSafe(req.query.q) : '';
+    if (search) q = q.or(['ip', 'country', 'city', 'path', 'visitor_id', 'user_agent'].map(c => `${c}.ilike.%${search}%`).join(','));
+    const { data, error, count: total } = await q.order('created_at', { ascending: false }).range(from, from + limit - 1);
+    if (error) return fail(res, error);
+    res.json({ items: data, total: total || 0, page, pages: Math.max(1, Math.ceil((total || 0) / limit)) });
 });
 
 // ---------- poets ----------

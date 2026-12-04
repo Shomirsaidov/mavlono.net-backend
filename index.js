@@ -28,6 +28,7 @@ app.use('/api/poems', require('./routes/poems'));
 app.use('/api/poets', require('./routes/poets'));
 app.use('/api/users', require('./routes/users'));
 app.use('/api/ai', require('./routes/ai'));
+app.use('/api/visits', require('./routes/visits'));
 
 app.use('/api/admin', require('./routes/admin'));
 
