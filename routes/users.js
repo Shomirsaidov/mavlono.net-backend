@@ -128,6 +128,14 @@ router.get('/:id', async (req, res) => {
         subscribedPoets = subsData.map(s => s.poet).filter(Boolean);
     }
     
+    // Pieces of poems this user saved as quotes
+    const { data: quotes } = await supabase
+        .from('quotes')
+        .select('id, text, created_at, poem:poems(id, content, poet:poets(name))')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(100);
+
     // Placeholder rank (usually derived from a SQL VIEW)
     const rank = 1;
     res.json({ 
@@ -136,6 +144,7 @@ router.get('/:id', async (req, res) => {
         recentPoems: recentPoems || [],
         likedPoems,
         subscribedPoets,
+        quotes: (quotes || []).filter(q => q.poem),
         rank 
     });
 });
