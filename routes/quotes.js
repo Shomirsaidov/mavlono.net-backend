@@ -5,13 +5,16 @@ const { requireUser } = require('../middlewares/userAuth');
 
 const MAX_LEN = 1500;
 
-const squash = (s) => String(s).replace(/\s+/g, ' ').trim();
+// Poems may store line breaks as literal <br> tags (the page shows them as real breaks), so
+// both sides are reduced to the same plain letters: breaks turned into whitespace, then all
+// whitespace dropped. Only genuinely different text fails the comparison.
+const squash = (s) => String(s).replace(/<br\s*\/?>/gi, '\n').replace(/\s+/g, '');
 
 // Save a highlighted piece of a poem: { poem_id, text }
 router.post('/', requireUser, async (req, res) => {
     const poemId = Number(req.body.poem_id);
     const text = typeof req.body.text === 'string'
-        ? req.body.text.split('\n').map(l => l.trim()).filter(Boolean).join('\n')
+        ? req.body.text.replace(/<br\s*\/?>/gi, '\n').split('\n').map(l => l.trim()).filter(Boolean).join('\n')
         : '';
     if (!Number.isInteger(poemId) || poemId < 1 || !text) return res.status(400).json({ error: 'poem_id and text are required' });
     if (text.length > MAX_LEN) return res.status(413).json({ error: 'Quote is too long' });
