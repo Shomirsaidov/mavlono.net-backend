@@ -33,25 +33,31 @@ router.get('/filters/metadata', async (req, res) => {
 
 // Random selection of poems for the landing page. Ids are cached briefly so each request
 // only costs one small query; a fresh random sample is drawn on every call.
-let idCache = { at: 0, ids: [] };
-async function allPoemIds() {
-    if (Date.now() - idCache.at < 10 * 60 * 1000 && idCache.ids.length) return idCache.ids;
-    const ids = [];
+// Every poem's id and tags, cached for 10 minutes (used for random picks and recommendations).
+let poemIndexCache = { at: 0, rows: [] };
+async function poemIndex() {
+    if (Date.now() - poemIndexCache.at < 10 * 60 * 1000 && poemIndexCache.rows.length) return poemIndexCache.rows;
+    const rows = [];
     const pageSize = 1000;
     for (let from = 0; ; from += pageSize) {
         const { data, error } = await supabase
             .from('poems')
-            .select('id')
+            .select('id, tags')
             .not('poet_id', 'is', null)
             .order('id', { ascending: true })
             .range(from, from + pageSize - 1);
         if (error) throw error;
-        ids.push(...data.map(r => r.id));
+        rows.push(...data.map(r => ({ id: r.id, tags: splitTags(r.tags) })));
         if (data.length < pageSize) break;
     }
-    idCache = { at: Date.now(), ids };
-    return ids;
+    poemIndexCache = { at: Date.now(), rows };
+    return rows;
 }
+async function allPoemIds() {
+    return (await poemIndex()).map(r => r.id);
+}
+
+const splitTags = (tags) => String(tags || '').split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
 
 const shuffle = (arr) => {
     for (let i = arr.length - 1; i > 0; i--) {
@@ -260,33 +266,34 @@ router.get('/:id', async (req, res) => {
         poet_id: poem.poet_id
     }).then();
     
-    // Logic for similar poems: same author OR overlapping tags
-    const tags = poem.tags ? poem.tags.split(',').map(t => t.trim()).filter(Boolean) : [];
+    // Recommendations: a random sample of poems sharing at least one tag with this poem,
+    // topped up with fully random poems, so the list changes on every visit.
+    const SIMILAR_BY_TAG = 6;
+    const TOTAL = 10;
     let similars = [];
-    
-    // Build the query
-    let simQuery = supabase
-        .from('poems')
-        .select(`
-            *,
-            poet:poets (id, name, avatar),
-            likes (id, user_id)
-        `)
-        .neq('id', poem.id)
-        .limit(50);
+    try {
+        const own = new Set(splitTags(poem.tags));
+        const others = (await poemIndex()).filter(r => r.id !== poem.id);
+        const tagged = shuffle(others.filter(r => r.tags.some(t => own.has(t)))).slice(0, SIMILAR_BY_TAG).map(r => r.id);
+        const picked = new Set(tagged);
+        const random = shuffle(others.filter(r => !picked.has(r.id))).slice(0, TOTAL - tagged.length).map(r => r.id);
+        const order = [...tagged, ...random];
 
-    const conditions = [`poet_id.eq.${poem.poet_id}`];
-    tags.forEach(tag => {
-        conditions.push(`tags.ilike.%${tag}%`);
-    });
-
-    const { data: sim } = await simQuery.or(conditions.join(','));
-    
-    if (sim) {
-        // Sort by relevance (number of matching tags?) or just keep as is (most recent usually)
-        similars = sim;
+        const { data: sim } = await supabase
+            .from('poems')
+            .select(`
+                *,
+                poet:poets (id, name, avatar),
+                likes (id, user_id)
+            `)
+            .in('id', order);
+        // Keep the tag matches first, then the random ones.
+        const byId = new Map((sim || []).map(p => [p.id, p]));
+        similars = order.map(id => byId.get(id)).filter(Boolean);
+    } catch (e) {
+        console.error('Similar poems failed:', e.message);
     }
-    
+
     res.json({ poem, similars });
 });
 
