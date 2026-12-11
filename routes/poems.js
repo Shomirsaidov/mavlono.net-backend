@@ -86,6 +86,54 @@ router.get('/random', async (req, res) => {
     }
 });
 
+// Home feed, newest first, loaded page by page as the reader scrolls.
+// GET /api/poems/feed?offset=0&limit=10&poet_id=&genre=&tag=
+// Filters run over every poem (not just the loaded page). Returns { items, total, nextOffset, hasMore }.
+const FEED_SELECT = `
+    *,
+    poet:poets (id, name, category, avatar),
+    likes (id, user_id)
+`;
+router.get('/feed', async (req, res) => {
+    try {
+        const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
+        const limit = Math.min(30, Math.max(1, parseInt(req.query.limit, 10) || 10));
+        const poetId = /^\d+$/.test(String(req.query.poet_id)) ? Number(req.query.poet_id) : null;
+        const genre = typeof req.query.genre === 'string' && req.query.genre ? req.query.genre : null;
+        const tag = typeof req.query.tag === 'string' && req.query.tag ? req.query.tag.trim().toLowerCase() : null;
+
+        // Light rows for ordering and filtering; the full poems are fetched for one page only.
+        const rows = [];
+        const pageSize = 1000;
+        for (let from = 0; ; from += pageSize) {
+            let q = supabase.from('poems').select('id, tags, created_at');
+            if (poetId) q = q.eq('poet_id', poetId);
+            if (genre) q = q.eq('genre', genre);
+            const { data, error } = await q
+                .order('created_at', { ascending: false })
+                .order('id', { ascending: false })
+                .range(from, from + pageSize - 1);
+            if (error) throw error;
+            rows.push(...data);
+            if (data.length < pageSize) break;
+        }
+        const matching = tag ? rows.filter(r => splitTags(r.tags).includes(tag)) : rows;
+        const pageIds = matching.slice(offset, offset + limit).map(r => r.id);
+
+        let items = [];
+        if (pageIds.length) {
+            const { data, error } = await supabase.from('poems').select(FEED_SELECT).in('id', pageIds);
+            if (error) throw error;
+            const byId = new Map(data.map(p => [p.id, p]));
+            items = pageIds.map(id => byId.get(id)).filter(Boolean);
+        }
+        const nextOffset = offset + pageIds.length;
+        res.json({ items, total: matching.length, nextOffset, hasMore: nextOffset < matching.length });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
 // Get recent poems
 router.get('/recent', async (req, res) => {
     console.log('FETCHING RECENT POEMS');
@@ -235,6 +283,48 @@ router.get('/index/all', async (req, res) => {
     res.json(rows);
 });
 
+// Recommendations for a poem: a random sample of poems sharing at least one tag with it,
+// topped up with fully random poems. Poems in `exclude` (already shown) are skipped, so the
+// list can keep growing as the reader scrolls. Returns { items, hasMore }.
+const SIMILAR_BY_TAG = 6;
+const SIMILAR_TOTAL = 10;
+async function pickSimilar(poem, exclude) {
+    const own = new Set(splitTags(poem.tags));
+    const others = (await poemIndex()).filter(r => r.id !== poem.id && !exclude.has(r.id));
+    const tagged = shuffle(others.filter(r => r.tags.some(t => own.has(t)))).slice(0, SIMILAR_BY_TAG).map(r => r.id);
+    const picked = new Set(tagged);
+    const random = shuffle(others.filter(r => !picked.has(r.id))).slice(0, SIMILAR_TOTAL - tagged.length).map(r => r.id);
+    const order = [...tagged, ...random];
+    if (!order.length) return { items: [], hasMore: false };
+
+    const { data, error } = await supabase
+        .from('poems')
+        .select(`
+            *,
+            poet:poets (id, name, avatar),
+            likes (id, user_id)
+        `)
+        .in('id', order);
+    if (error) throw error;
+    // Keep the tag matches first, then the random ones.
+    const byId = new Map(data.map(p => [p.id, p]));
+    return { items: order.map(id => byId.get(id)).filter(Boolean), hasMore: others.length > order.length };
+}
+
+// More recommendations for the poem page as the reader scrolls: { exclude: [ids already shown] }
+router.post('/:id/similar', async (req, res) => {
+    try {
+        const id = /^\d+$/.test(String(req.params.id)) ? Number(req.params.id) : null;
+        if (!id) return res.status(400).json({ error: 'Invalid poem' });
+        const { data: poem } = await supabase.from('poems').select('id, tags').eq('id', id).maybeSingle();
+        if (!poem) return res.status(404).json({ error: 'Poem not found' });
+        const exclude = new Set((Array.isArray(req.body?.exclude) ? req.body.exclude : []).map(Number).filter(Number.isInteger));
+        res.json(await pickSimilar(poem, exclude));
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
 // Get a poem by ID
 router.get('/:id', async (req, res) => {
     const { data: poem, error } = await supabase
@@ -266,30 +356,9 @@ router.get('/:id', async (req, res) => {
         poet_id: poem.poet_id
     }).then();
     
-    // Recommendations: a random sample of poems sharing at least one tag with this poem,
-    // topped up with fully random poems, so the list changes on every visit.
-    const SIMILAR_BY_TAG = 6;
-    const TOTAL = 10;
     let similars = [];
     try {
-        const own = new Set(splitTags(poem.tags));
-        const others = (await poemIndex()).filter(r => r.id !== poem.id);
-        const tagged = shuffle(others.filter(r => r.tags.some(t => own.has(t)))).slice(0, SIMILAR_BY_TAG).map(r => r.id);
-        const picked = new Set(tagged);
-        const random = shuffle(others.filter(r => !picked.has(r.id))).slice(0, TOTAL - tagged.length).map(r => r.id);
-        const order = [...tagged, ...random];
-
-        const { data: sim } = await supabase
-            .from('poems')
-            .select(`
-                *,
-                poet:poets (id, name, avatar),
-                likes (id, user_id)
-            `)
-            .in('id', order);
-        // Keep the tag matches first, then the random ones.
-        const byId = new Map((sim || []).map(p => [p.id, p]));
-        similars = order.map(id => byId.get(id)).filter(Boolean);
+        similars = (await pickSimilar(poem, new Set())).items;
     } catch (e) {
         console.error('Similar poems failed:', e.message);
     }
