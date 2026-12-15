@@ -1,26 +1,21 @@
-
-const { createClient } = require('@supabase/supabase-js');
+// Checks that the .env database settings work:  node test-db.js
 require('dotenv').config();
+const supabase = require('./db');
 
-const supabaseUrl = process.env.SUPABASE_URL;
-const supabaseKey = process.env.SUPABASE_KEY;
-
-console.log('URL:', supabaseUrl);
-console.log('Testing connection...');
-
-const supabase = createClient(supabaseUrl, supabaseKey);
+console.log('URL:', process.env.SUPABASE_URL);
+console.log('Key:', process.env.SUPABASE_SERVICE_KEY ? 'service role key' : 'anon key (cannot read data when row level security is on)');
 
 async function test() {
-    try {
-        const { data, error } = await supabase.from('poems').select('count', { count: 'exact', head: true });
-        if (error) {
-            console.error('Supabase Error:', error);
-        } else {
-            console.log('Success! Count:', data);
-        }
-    } catch (e) {
-        console.error('Catch Error:', e);
+    const { count, error } = await supabase.from('poems').select('id', { count: 'exact', head: true });
+    if (error) {
+        console.error('Failed:', error.message);
+        process.exit(1);
     }
+    if (!process.env.SUPABASE_SERVICE_KEY) {
+        console.error('Set SUPABASE_SERVICE_KEY in .env: with row level security on, the anon key sees 0 rows even when poems exist.');
+        process.exit(1);
+    }
+    console.log(`Success! ${count} poems in the database.`);
 }
 
 test();
