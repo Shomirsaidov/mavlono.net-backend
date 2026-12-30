@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const supabase = require('../db');
 const { requireAdmin } = require('../middlewares/adminAuth');
+const { requireUser } = require('../middlewares/userAuth');
 
 // Metadata for filters
 router.get('/filters/metadata', async (req, res) => {
@@ -366,9 +367,9 @@ router.get('/:id', async (req, res) => {
     res.json({ poem, similars });
 });
 
-// Create poem
-router.post('/', async (req, res) => {
-    const { content, poet_id, tags, genre, user_id } = req.body;
+// Create poem. The adder is the signed-in user from the token, never a value from the body.
+router.post('/', requireUser, async (req, res) => {
+    const { content, poet_id, tags, genre } = req.body;
     
     const { data: poem, error } = await supabase
         .from('poems')
@@ -377,7 +378,7 @@ router.post('/', async (req, res) => {
             poet_id,
             tags,
             genre,
-            user_id: user_id || 1
+            user_id: req.userId
         })
         .select()
         .single();
